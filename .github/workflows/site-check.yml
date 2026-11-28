@@ -56,9 +56,16 @@ jobs:
           }
           FILES |= set(MEDIA)
           FROZEN_WORKFLOWS = {
-              ".github/workflows/site-check.yml": "b3ce1aa44a2cba2cc8b5abf7dcbc3902249a6a15e4b240464e611081b0125f8f",
-              ".github/workflows/deploy-pages.yml": "bcb8dd9c974e106d9301599a09d09784b77ce0a4a71263050770e717dedb0742",
+              "frozen-e0": {
+                  ".github/workflows/site-check.yml": "b3ce1aa44a2cba2cc8b5abf7dcbc3902249a6a15e4b240464e611081b0125f8f",
+                  ".github/workflows/deploy-pages.yml": "bcb8dd9c974e106d9301599a09d09784b77ce0a4a71263050770e717dedb0742",
+              },
+              "frozen-e1": {
+                  ".github/workflows/site-check.yml": "1bd5c4100e0d6d8d70e839e6d1bf6ee2efb67cdbd58660f5db7bf5fb301e2de4",
+                  ".github/workflows/deploy-pages.yml": "bcb8dd9c974e106d9301599a09d09784b77ce0a4a71263050770e717dedb0742",
+              },
           }
+          ARCHIVE_DIRS = ("./", "./data/", "./media/")
           DIRS = {"site", "site/data", "site/media", ".github", ".github/workflows"}
           TEXT_LIMIT = 1024 * 1024
           TOTAL_LIMIT = 64 * 1024 * 1024
@@ -105,7 +112,6 @@ jobs:
                     path: RUNNER_TEMP_EXPRESSION/artifact.tar
                     if-no-files-found: error
                     retention-days: 1
-                    compression-level: 0
           """.replace("RUNNER_TEMP_EXPRESSION", "$" + "{{ runner.temp }}")
           DEPLOY_TEXT = """name: Deploy Pages
 
@@ -147,10 +153,12 @@ jobs:
 
 
           def workflow_policy(files, historical=False):
-              # Exactly one frozen historical pair; never trust arbitrary old workflows.
-              # HEAD must always carry this current policy, and frozen trees cannot carry media.
-              if historical and all(digest(files[name]) == sha for name, sha in FROZEN_WORKFLOWS.items()):
-                  return "frozen-e0"
+              # Only explicitly audited historical workflow pairs are accepted; never trust arbitrary old workflows.
+              # HEAD must always carry this current policy, and frozen-e0 trees cannot carry media.
+              if historical:
+                  for version, pair in FROZEN_WORKFLOWS.items():
+                      if all(digest(files[name]) == sha for name, sha in pair.items()):
+                          return version
               source = pathlib.Path(__file__).read_text().rstrip()
               body = "\n".join("          " + line if line else "" for line in source.splitlines())
               expected = (SITE_HEADER + body + SITE_FOOTER).encode()
@@ -446,18 +454,26 @@ jobs:
               info = path.lstat()
               require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= TOTAL_LIMIT, "archive_type_or_size")
               expected = {"./" + k.removeprefix("site/"): v for k, v in files.items() if k.startswith("site/")}
+              expected_dirs = {d.rstrip("/") for d in ARCHIVE_DIRS}
               found = {}
+              found_dirs = set()
               try:
                   raw = path.read_bytes()
                   with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
                       for member in archive:
-                          require(member.isfile() and not member.issym() and not member.islnk() and not member.pax_headers, "archive_member_type")
+                          require(not member.issym() and not member.islnk() and not member.pax_headers, "archive_member_type")
+                          if member.isdir():
+                              require(member.name in expected_dirs and member.name not in found_dirs, "archive_manifest")
+                              require(member.size == 0 and member.mode == 0o755 and member.uid == 0 and member.gid == 0 and member.mtime == 0 and member.uname == "" and member.gname == "", "archive_member_size_or_mode")
+                              found_dirs.add(member.name)
+                              continue
+                          require(member.isfile(), "archive_member_type")
                           require(member.name in expected and member.name not in found, "archive_manifest")
-                          require(member.size == len(expected[member.name]) and member.mode == 0o644, "archive_member_size_or_mode")
+                          require(member.size == len(expected[member.name]) and member.mode == 0o644 and member.uid == 0 and member.gid == 0 and member.mtime == 0 and member.uname == "" and member.gname == "", "archive_member_size_or_mode")
                           data = archive.extractfile(member).read()
                           require(data == expected[member.name], "archive_bytes")
                           found[member.name] = data
-                      require(set(found) == set(expected), "archive_manifest")
+                      require(found_dirs == expected_dirs and set(found) == set(expected), "archive_manifest")
                   # Reject trailing data/concatenated archives, noncanonical headers and
                   # hidden additional members by comparing to an independent canonical tar.
                   canonical = io.BytesIO()
@@ -470,6 +486,14 @@ jobs:
 
           def write_archive(output, expected):
               with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+                  for directory in ARCHIVE_DIRS:
+                      member = tarfile.TarInfo(directory)
+                      member.type = tarfile.DIRTYPE
+                      member.size = 0
+                      member.mode = 0o755
+                      member.uid = member.gid = member.mtime = 0
+                      member.uname = member.gname = ""
+                      archive.addfile(member)
                   for name, data in sorted(expected.items()):
                       member = tarfile.TarInfo(name)
                       member.size = len(data)
@@ -486,7 +510,7 @@ jobs:
               with path.open("xb") as output:
                   write_archive(output, expected)
               result = verify_archive(path, files)
-              path.chmod(0o444)
+              path.chmod(0o644)
               return result
 
 
@@ -517,4 +541,3 @@ jobs:
           path: ${{ runner.temp }}/artifact.tar
           if-no-files-found: error
           retention-days: 1
-          compression-level: 0
