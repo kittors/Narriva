@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Narriva（叙程）· macOS 本地优先文档与项目记忆工作台</title>
+  <meta name="description" content="Narriva（叙程）是面向项目经理的 macOS 本地优先文档与项目记忆工作台。纯原生构建，项目即页面，问答可追溯，先预览再写入。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d1d1f'/%3E%3Cpath d='M9 23V9l14 14V9' fill='none' stroke='%23ffffff' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("narriva-theme");
+        var dark = saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="site-header" id="siteHeader">
+    <div class="nav-island" aria-hidden="true"></div>
+    <div class="header-inner">
+      <a class="brand-group" href="#overview" aria-label="Narriva 叙程首页">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M3.5 12.5V3.5L12.5 12.5V3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="brand-name">Narriva</span>
+      </a>
+
+      <nav class="header-nav" aria-label="主导航">
+        <a class="nav-link is-active" href="#overview" data-section="overview">概览</a>
+        <a class="nav-link" href="#capabilities" data-section="capabilities">能力</a>
+        <a class="nav-link" href="#principles" data-section="principles">理念</a>
+        <a class="nav-link" href="#roadmap" data-section="roadmap">进度</a>
+      </nav>
+
+      <div class="header-actions">
+        <button class="icon-btn" id="themeToggle" type="button" aria-label="切换浅色或深色外观" data-tip="切换外观">
+          <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+          </svg>
+        </button>
+
+        <a class="icon-btn" href="https://github.com/kittors/Narriva" target="_blank" rel="noopener noreferrer" aria-label="前往 GitHub 仓库" data-tip="GitHub">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-1.05-.01-1.9-2.78.62-3.37-1.21-3.37-1.21-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.36 1.12 2.94.86.09-.67.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.73 0 0 .84-.28 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.7.12 2.5.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2z" />
+          </svg>
+        </a>
+
+        <button class="icon-btn mobile-menu-btn" id="menuOpenBtn" type="button" aria-label="打开导航菜单" aria-controls="mobileDrawer" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 17h16" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="drawer-backdrop" id="drawerBackdrop" aria-hidden="true"></div>
+  <aside class="mobile-drawer" id="mobileDrawer" aria-label="移动端导航" aria-hidden="true">
+    <div>
+      <div class="drawer-head">
+        <span class="brand-name">Narriva（叙程）</span>
+        <button class="icon-btn" id="menuCloseBtn" type="button" aria-label="关闭导航菜单">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+      <nav class="drawer-links" aria-label="页面分区">
+        <a class="drawer-link" href="#overview">概览</a>
+        <a class="drawer-link" href="#capabilities">核心能力</a>
+        <a class="drawer-link" href="#principles">设计理念</a>
+        <a class="drawer-link" href="#roadmap">研发进度</a>
+      </nav>
+    </div>
+    <div class="drawer-foot">
+      <a class="btn btn-secondary" href="https://github.com/kittors/Narriva" target="_blank" rel="noopener noreferrer">查看 GitHub 公开仓库</a>
+      <p class="drawer-note">当前处于重构验收阶段，暂未发布公开安装包。</p>
+    </div>
+  </aside>
+
+  <main>
+    <!-- 1. 首屏 Hero -->
+    <section class="hero" id="overview">
+      <div class="container">
+        <h1 class="hero-title">
+          让项目记忆自然生长，<br />
+          <span class="muted">写完即交付。</span>
+        </h1>
+        <p class="hero-desc">
+          面向项目经理的 macOS 本地优先文档工作台。纯原生构建，资料留在本机，项目问答锚定原文出处，改动先预览再写入。
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary btn-lg" href="#roadmap">查看研发进度</a>
+          <a class="btn btn-secondary btn-lg" href="#principles">了解产品理念</a>
+        </div>
+        <p class="hero-meta num" id="heroMeta">
+          <span>macOS 14.0+</span>
+          <span>本地优先</span>
+          <span id="metaPhase">Phase 2 收尾验证中</span>
+        </p>
+      </div>
+    </section>
+
+    <!-- 2. 原生界面实拍展位（由 roadmap.json 驱动，浅/深双主题自动同步切换） -->
+    <section class="showcase-section" aria-label="产品原生界面实拍">
+      <div class="container">
+        <div class="showcase-wrap">
+          <div class="showcase-bar">
+            <div class="segmented" role="tablist" aria-label="实机演示切换" id="mediaSlotTabs">
+              <button class="seg-btn" type="button" role="tab" aria-selected="true" data-slot-index="0">主工作台实机演示</button>
+              <button class="seg-btn" type="button" role="tab" aria-selected="false" data-slot-index="1">可追溯记忆与项目目录</button>
+            </div>
+            <span class="showcase-status" id="mediaSlotStatus">
+              <span class="dot dot-success" aria-hidden="true"></span>
+              <span>2× 原生界面实拍</span>
+            </span>
+          </div>
+
+          <div class="frame-outer">
+            <div class="frame-stage" id="mediaStage">
+              <div class="media-pair">
+                <img class="media-asset media-asset-light" src="./media/workspace-preview-light.png" width="2240" height="1440" alt="Narriva macOS 主工作台原生界面实拍（浅色，示例数据）" decoding="async" />
+                <img class="media-asset media-asset-dark" src="./media/workspace-preview-dark.png" width="2240" height="1440" alt="Narriva macOS 主工作台原生界面实拍（深色，示例数据）" decoding="async" />
+              </div>
+            </div>
+          </div>
+
+          <div class="showcase-caption-row">
+            <p class="showcase-caption" id="mediaCaption">安静的纸面写作、勾选待办删除线、原生公式排版与右侧可追溯伴随面板。</p>
+            <p class="showcase-honesty" id="mediaDisclaimer">原生界面实拍；图中项目、人物、日期和指标为演示数据，不代表发布日期或性能承诺。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 核心能力（非对称段头 + 4 列无卡片边框网格） -->
+    <section class="section" id="capabilities">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-title">
+            把写作、资料与交付，<br />
+            <span class="muted">收拢在同一页。</span>
+          </h2>
+          <p class="section-desc">
+            项目经理的日常散落在会议录音、零散文档、表格、图表和 Word 交付件之间。Narriva 用一棵统一的本地页面树串联全部上下文。
+          </p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="pillar-item">
+            <span class="pillar-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+                <path d="M9 9h6M9 13h4" />
+              </svg>
+            </span>
+            <h3 class="pillar-title">原生构建，本地优先</h3>
+            <p class="pillar-text">macOS 原生渲染架构，无网页套壳。文档、记忆与全文索引留在本机，离线可检索。</p>
+          </article>
+
+          <article class="pillar-item">
+            <span class="pillar-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 6h16M4 12h10M4 18h14" />
+              </svg>
+            </span>
+            <h3 class="pillar-title">项目即页面</h3>
+            <p class="pillar-text">任意笔记皆可向下生长为项目空间，文档、待办、会议素材与阶段目标归于同一脉络。</p>
+          </article>
+
+          <article class="pillar-item">
+            <span class="pillar-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.15" />
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.14-1.14" />
+              </svg>
+            </span>
+            <h3 class="pillar-title">不编造、可追溯</h3>
+            <p class="pillar-text">项目问答严格依据选定资料并附原文跳转锚点，查无依据直说未找到，绝不杜撰。</p>
+          </article>
+
+          <article class="pillar-item">
+            <span class="pillar-icon" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+                <path d="M14 3v5h5M9 13h6M9 17h4" />
+              </svg>
+            </span>
+            <h3 class="pillar-title">从记录到 Word 交付</h3>
+            <p class="pillar-text">沉淀会议录音、结构化数据与流程图后，直接导出企业可继续编辑的 <code>.docx</code> 交付件。</p>
+          </article>
+        </div>
+
+        <div class="capability-matrix" aria-label="基础能力范围">
+          <div>
+            <h3 class="cap-group-title">块级编辑、公式与原生图表</h3>
+            <p class="cap-group-desc">支持多级富文本页面、结构化表格数据库与交互图表、数学与化学公式排版，以及原生流程图、脑图与甘特图编辑。</p>
+          </div>
+          <div>
+            <h3 class="cap-group-title">会议录音、多模态与本地评论</h3>
+            <p class="cap-group-desc">会中原生录音与转写时间轴、图片与视频素材整理，支持对页面、文本选区、任务、素材与表格行添加本地可写评论锚点。</p>
+          </div>
+          <div>
+            <h3 class="cap-group-title">任务联动与项目记忆</h3>
+            <p class="cap-group-desc">从会议纪要和文档中提取候选待办与项目记忆，保留负责人、起止日期、依赖关系、里程碑及原文出处定位。</p>
+          </div>
+          <div>
+            <h3 class="cap-group-title">随行浮窗与可配置朗读</h3>
+            <p class="cap-group-desc">提供系统级随手记浮窗、划词翻译浮窗与全应用可配置语音朗读，私人资料默认本机处理、不静默上传云端。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 设计理念与交互机制演示（明确标注交互演示，非产品实拍） -->
+    <section class="section" id="principles">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-title">
+            克制的交互秩序，<br />
+            <span class="muted">把控制权留在你手里。</span>
+          </h2>
+          <p class="section-desc">
+            以下三组为网页端交互原理演示（非桌面应用实拍截图），用于直观说明 Narriva 在写入安全、隐私边界与信息溯源上的行为约定。
+          </p>
+        </div>
+
+        <div class="demo-grid">
+          <!-- 演示 1：先预览、再写入 + 5 秒撤销 -->
+          <article class="demo-card">
+            <div class="demo-outer">
+              <div class="demo-stage" id="demoPreviewStage">
+                <div class="demo-meta-row">
+                  <span>交互演示 · 选区改写</span>
+                  <span id="previewStateText">待确认预览</span>
+                </div>
+                <p class="demo-text-box" id="previewBody">
+                  <span class="diff-del">本周把接口联调做完了，进度整体还行。</span>
+                  <span class="diff-ins">本周已完成核心接口联调，主流程进入集成验证阶段。</span>
+                </p>
+                <div class="demo-bar" id="previewControls">
+                  <button class="btn btn-primary btn-sm" type="button" id="acceptDiffBtn">采纳改写</button>
+                  <button class="btn btn-secondary btn-sm" type="button" id="resetDiffBtn">保留原文</button>
+                </div>
+              </div>
+            </div>
+            <div class="demo-caption">
+              <h3>先预览、再写入</h3>
+              <p>所有正文改写、待办提取与结构整理先展示差异预览，经确认才落盘并保留撤销路径。</p>
+            </div>
+          </article>
+
+          <!-- 演示 2：本地隐私与外发确认 -->
+          <article class="demo-card">
+            <div class="demo-outer">
+              <div class="demo-stage">
+                <div class="demo-meta-row">
+                  <span>交互演示 · 发送范围</span>
+                  <span id="scopeBadge">私人范围已隔离</span>
+                </div>
+                <div class="scope-list">
+                  <div class="scope-row">
+                    <span>项目资料（Q3 发布计划）</span>
+                    <span>已纳入本次问答</span>
+                  </div>
+                  <div class="scope-row">
+                    <label for="personalScopeSwitch">包含私人范围笔记</label>
+                    <button class="switch" id="personalScopeSwitch" type="button" role="switch" aria-checked="false" aria-label="切换是否包含私人范围笔记">
+                      <span class="switch-knob"></span>
+                    </button>
+                  </div>
+                </div>
+                <p class="scope-result" id="scopeResult">默认仅检索项目资料。私人笔记完全留在本机，未显式开启绝不进入外发上下文。</p>
+              </div>
+            </div>
+            <div class="demo-caption">
+              <h3>私人范围默认隔离</h3>
+              <p>个人草稿与项目资料严格分界，任何远端模型请求都在发送出口核验范围并须显式确认。</p>
+            </div>
+          </article>
+
+          <!-- 演示 3：问答溯源直跳原文 -->
+          <article class="demo-card">
+            <div class="demo-outer">
+              <div class="demo-stage">
+                <div class="demo-meta-row">
+                  <span>交互演示 · 结论溯源</span>
+                  <span>点击来源定位原文</span>
+                </div>
+                <div class="demo-bar">
+                  <button class="cite-btn is-active" type="button" data-cite="0">周例会纪要 · 第 2 段</button>
+                  <button class="cite-btn" type="button" data-cite="1">验收清单 · 第 4 条</button>
+                </div>
+                <p class="source-quote is-highlighted" id="citeQuote">
+                  「11 月 29 日前优先完成数据一致性与核心性能验收，暂不附带未经复核的公开截图。」
+                </p>
+                <div class="demo-meta-row">
+                  <span id="citeOrigin">原文位置：项目推进 / 周例会纪要</span>
+                  <span class="num" id="citeTime">第 2 段</span>
+                </div>
+              </div>
+            </div>
+            <div class="demo-caption">
+              <h3>每条记忆都有出处</h3>
+              <p>回答与项目记忆绑定原始段落或录音时间码，随时回看原始语境，减少误传与幻觉风险。</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 研发进度与公开路线图（动态加载 site/data/roadmap.json） -->
+    <section class="section" id="roadmap">
+      <div class="container">
+        <div class="section-head">
+          <h2 class="section-title">
+            公开研发进度，<br />
+            <span class="muted">每一步都经实机复核。</span>
+          </h2>
+          <p class="section-desc">
+            严格区分已具基础能力、当前重构验收项与后续计划。未完成真机验收的功能不提前标注为已发布。
+          </p>
+        </div>
+
+        <div class="roadmap-toolbar">
+          <div class="segmented" role="tablist" aria-label="按阶段状态筛选" id="roadmapFilter">
+            <button class="seg-btn" type="button" role="tab" aria-selected="true" data-filter="all">全部阶段</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-filter="foundational">已具基础</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-filter="active">进行中</button>
+            <button class="seg-btn" type="button" role="tab" aria-selected="false" data-filter="planned">后续计划</button>
+          </div>
+          <span class="roadmap-updated num" id="roadmapUpdated">数据更新于 2026-11-29</span>
+        </div>
+
+        <div class="roadmap-list" id="roadmapList" aria-live="polite">
+          <noscript>
+            <div class="roadmap-row">
+              <div class="roadmap-phase-col">
+                <span class="roadmap-phase">Phase 1 · Phase 2 · Phase 3</span>
+                <span class="roadmap-status">静态查看模式</span>
+              </div>
+              <div class="roadmap-content">
+                <h3>请阅读仓库根目录 ROADMAP.md 获取完整阶段清单</h3>
+                <p class="roadmap-summary">当前浏览器未启用脚本，完整研发路线图与最新更新同步维护在仓库 ROADMAP.md 与 CHANGELOG.md 中。</p>
+              </div>
+            </div>
+          </noscript>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. 克制收尾 -->
+    <section class="closing">
+      <div class="container">
+        <h2 class="closing-title">
+          安静写完，<br />
+          <span class="muted">放心交付。</span>
+        </h2>
+        <p class="closing-desc">
+          Narriva 当前处于桌面端重构与真机逐帧验收阶段。欢迎前往公开仓库关注研发进度与后续预览版本发布。
+        </p>
+        <div class="closing-actions">
+          <a class="btn btn-primary btn-lg" href="https://github.com/kittors/Narriva" target="_blank" rel="noopener noreferrer">前往 GitHub 关注进度</a>
+          <a class="btn btn-secondary btn-lg" href="#overview">回到顶部</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-inner">
+        <span>Narriva（叙程）· 公开展示与研发进度站（不含应用本体源码）</span>
+        <div class="footer-links">
+          <a href="#overview">概览</a>
+          <a href="#capabilities">能力</a>
+          <a href="#principles">理念</a>
+          <a href="#roadmap">进度</a>
+          <a href="https://github.com/kittors/Narriva" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+
+  <script src="./app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,520 @@
+name: Site checks
+
+on:
+  pull_request:
+  push:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout complete public history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+          submodules: false
+          lfs: false
+          show-progress: false
+      - name: Check every tree and metadata, then verify the exact Pages tar
+        shell: python
+        run: |
+          """Public, generic checks, embedded verbatim in site-check.yml. No private data."""
+          import hashlib
+          import io
+          import json
+          import os
+          import pathlib
+          import re
+          import stat
+          import struct
+          import subprocess
+          import sys
+          import tarfile
+          import zlib
+          from html.parser import HTMLParser
+          from urllib.parse import unquote, urlsplit, urljoin
+
+          FILES = {
+              "README.md", "ROADMAP.md", "CHANGELOG.md", "site/index.html",
+              "site/styles.css", "site/app.js", "site/data/roadmap.json",
+              ".github/workflows/site-check.yml", ".github/workflows/deploy-pages.yml",
+          }
+          MEDIA = {
+              "site/media/workspace-preview-light.png": {"sha256": "3d08fc526b1d58f68d27555272f14490a2355becdd890b77e0f3fc09c96ff965", "bytes": 490834, "type": "image/png"},
+              "site/media/workspace-preview-dark.png": {"sha256": "11d47e6e6751862ad0ef0c7142aa681fb125cd1f1fa3d0e7e0c9057a68ada2e0", "bytes": 493731, "type": "image/png"},
+              "site/media/memory-workflow-light.png": {"sha256": "e1b2003025f38945991955573ada4def06825a9bdc22994beb26edae0089e9f6", "bytes": 411768, "type": "image/png"},
+              "site/media/memory-workflow-dark.png": {"sha256": "809b991c18eba8080aa800aeefbb340d4fa19e2806985b82391a53a29ed7d0f4", "bytes": 406172, "type": "image/png"},
+          }
+          FILES |= set(MEDIA)
+          FROZEN_WORKFLOWS = {
+              ".github/workflows/site-check.yml": "b3ce1aa44a2cba2cc8b5abf7dcbc3902249a6a15e4b240464e611081b0125f8f",
+              ".github/workflows/deploy-pages.yml": "bcb8dd9c974e106d9301599a09d09784b77ce0a4a71263050770e717dedb0742",
+          }
+          DIRS = {"site", "site/data", "site/media", ".github", ".github/workflows"}
+          TEXT_LIMIT = 1024 * 1024
+          TOTAL_LIMIT = 64 * 1024 * 1024
+          OBJECT_LIMIT = 20000
+
+          # Public workflow policy. Private approval additionally pins both entire files
+          # against an independent trusted digest; protected server rules remain required.
+          SITE_HEADER = """name: Site checks
+
+          on:
+            pull_request:
+            push:
+            workflow_call:
+
+          permissions:
+            contents: read
+
+          jobs:
+            checks:
+              runs-on: ubuntu-latest
+              timeout-minutes: 10
+              permissions:
+                contents: read
+              steps:
+                - name: Checkout complete public history
+                  uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+                  with:
+                    fetch-depth: 0
+                    fetch-tags: true
+                    persist-credentials: false
+                    submodules: false
+                    lfs: false
+                    show-progress: false
+                - name: Check every tree and metadata, then verify the exact Pages tar
+                  shell: python
+                  run: |
+          """
+          SITE_FOOTER = """
+                - name: Upload the verified Pages tar
+                  if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+                  uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+                  with:
+                    name: github-pages
+                    path: RUNNER_TEMP_EXPRESSION/artifact.tar
+                    if-no-files-found: error
+                    retention-days: 1
+                    compression-level: 0
+          """.replace("RUNNER_TEMP_EXPRESSION", "$" + "{{ runner.temp }}")
+          DEPLOY_TEXT = """name: Deploy Pages
+
+          on:
+            push:
+              branches: [main]
+
+          permissions:
+            contents: read
+
+          concurrency:
+            group: pages
+            cancel-in-progress: false
+
+          jobs:
+            checks:
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+              uses: ./.github/workflows/site-check.yml
+              permissions:
+                contents: read
+            deploy:
+              if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.checks.result == 'success'
+              needs: checks
+              runs-on: ubuntu-latest
+              timeout-minutes: 10
+              environment:
+                name: github-pages
+                url: PAGE_URL_EXPRESSION
+              permissions:
+                pages: write
+                id-token: write
+              steps:
+                - name: Deploy the verified artifact from this run
+                  id: deployment
+                  uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
+                  with:
+                    artifact_name: github-pages
+          """.replace("PAGE_URL_EXPRESSION", "$" + "{{ steps.deployment.outputs.page_url }}")
+
+
+          def workflow_policy(files, historical=False):
+              # Exactly one frozen historical pair; never trust arbitrary old workflows.
+              # HEAD must always carry this current policy, and frozen trees cannot carry media.
+              if historical and all(digest(files[name]) == sha for name, sha in FROZEN_WORKFLOWS.items()):
+                  return "frozen-e0"
+              source = pathlib.Path(__file__).read_text().rstrip()
+              body = "\n".join("          " + line if line else "" for line in source.splitlines())
+              expected = (SITE_HEADER + body + SITE_FOOTER).encode()
+              require(files[".github/workflows/site-check.yml"] == expected, "workflow_check_policy")
+              require(files[".github/workflows/deploy-pages.yml"] == DEPLOY_TEXT.encode(), "workflow_deploy_policy")
+              return "current"
+
+
+          class Denied(Exception):
+              def __init__(self, gate):
+                  self.gate = gate
+
+
+          def require(ok, gate):
+              if not ok:
+                  raise Denied(gate)
+
+
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+
+
+          def git(root, *args):
+              env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                         GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
+              proc = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull,
+                                     "-c", "core.fsmonitor=false", "-C", str(root), *args],
+                                    env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+              require(proc.returncode == 0, "git_object_or_tool")
+              return proc.stdout
+
+
+          def allowed(path):
+              require(path in FILES or re.fullmatch(r"site/media/[A-Za-z0-9_-]+\.(png|webp|mp4)", path), "path_allowlist")
+
+
+          def scan_text(data, workflow=False):
+              require(len(data) <= TEXT_LIMIT, "file_size")
+              try:
+                  text = data.decode("utf-8", errors="strict")
+              except UnicodeDecodeError as error:
+                  raise Denied("text_type") from error
+              require("\0" not in text and not any(ord(c) < 32 and c not in "\n\r\t" for c in text), "text_type")
+              # Generic public patterns only; private vocabulary never belongs in this workflow.
+              private_path = r"(?:[/]Users[/][^/\s]+/|[/]home[/][^/\s]+/|[A-Za-z]:\\Users\\[^\\\s]+\\|file:[/][/]|[/]private[/](?:var|tmp)/)"
+              credential = r"(?:\x2d{5}BEGIN (?:[A-Z]+ )?PRIVATE KEY\x2d{5}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bAKIA[A-Z0-9]{16}\b|\bsk-[A-Za-z0-9]{20,}|\b(?:api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*[\"'][^\"'\s]{8,}[\"'])"
+              require(not re.search(private_path, text, re.I), "private_path")
+              require(not re.search(credential, text, re.I), "credential")
+              source = r"(?m)^\s*(?:package\s+main\b|import\s+(?:SwiftUI|AppKit|Cocoa)\b|func\s+main\s*\(|#include\s*[<\"]|class\s+\w+\s*:\s*(?:NSView|NSWindow)|export\s+(?:class|interface)\b)"
+              require(not re.search(source, text), "product_source")
+              return text
+
+
+          def check_file(path, data):
+              allowed(path)
+              if path.startswith("site/media/"):
+                  require(len(data) <= 20 * 1024 * 1024, "media_size")
+                  require(path in MEDIA, "media_not_approved")
+                  png_structure(data)
+                  require(MEDIA[path]["type"] == "image/png", "media_type")
+                  require(len(data) == MEDIA[path]["bytes"] and digest(data) == MEDIA[path]["sha256"], "media_sha256")
+                  return
+              scan_text(data, workflow=path.startswith(".github/workflows/"))
+
+
+          def png_structure(data, approved=True):
+              require(data.startswith(b"\x89PNG\r\n\x1a\n"), "media_type")
+              offset, kinds, idats = 8, [], []
+              for _ in range(1024):
+                  require(offset + 12 <= len(data), "png_structure")
+                  size = struct.unpack(">I", data[offset:offset+4])[0]
+                  kind = data[offset+4:offset+8]
+                  require(size <= 20*1024*1024 and offset+size+12 <= len(data), "png_structure")
+                  body = data[offset+8:offset+8+size]
+                  crc = struct.unpack(">I",data[offset+8+size:offset+12+size])[0]
+                  require(zlib.crc32(kind+body) & 0xffffffff == crc, "png_crc")
+                  require(kind in {b"IHDR",b"iCCP",b"cICP",b"IDAT",b"IEND"}, "media_metadata")
+                  require(kind == b"IDAT" or kind not in kinds, "png_duplicate_chunk")
+                  kinds.append(kind)
+                  if kind == b"IHDR":
+                      require(len(kinds) == 1 and len(body) == 13, "png_header")
+                      if approved:
+                          require(struct.unpack(">IIBBBBB", body) == (2240,1440,8,6,0,0,0), "png_dimensions_or_type")
+                  if kind == b"iCCP":
+                      require(body.startswith(b"RGB\0\0") and len(body) < 8192, "png_color_profile")
+                  if kind == b"cICP":
+                      require(body == bytes([12,13,0,1]), "png_color_encoding")
+                  if kind == b"IDAT":
+                      idats.append(len(kinds)-1)
+                  offset += size+12
+                  if kind == b"IEND":
+                      require(size == 0 and offset == len(data), "png_trailing")
+                      break
+              else:
+                  raise Denied("png_chunk_budget")
+              require(kinds[0] == b"IHDR" and kinds[-1] == b"IEND" and idats, "png_structure")
+              require(idats == list(range(idats[0],idats[-1]+1)), "png_idat_order")
+              if approved:
+                  require(kinds[:3] == [b"IHDR",b"iCCP",b"cICP"] and all(k == b"IDAT" for k in kinds[3:-1]), "png_chunk_order")
+
+
+          def worktree(root):
+              root = pathlib.Path(root)
+              require(root.is_dir() and not root.is_symlink(), "root_type")
+              for ancestor in [root, *root.parents]:
+                  require(not ancestor.is_symlink(), "root_link")
+              found = {}
+              for directory, dirs, files in os.walk(root, followlinks=False):
+                  base = pathlib.Path(directory)
+                  if base == root and ".git" in dirs:
+                      require(not (base / ".git").is_symlink(), "git_link")
+                      dirs.remove(".git")
+                  for name in dirs:
+                      item = base / name
+                      rel = item.relative_to(root).as_posix()
+                      require(not item.is_symlink() and rel in DIRS, "directory_allowlist")
+                  for name in files:
+                      item = base / name
+                      rel = item.relative_to(root).as_posix()
+                      info = item.lstat()
+                      require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not info.st_mode & 0o111, "file_type_or_link")
+                      require(info.st_size <= 20 * 1024 * 1024, "file_size")
+                      data = item.read_bytes()
+                      check_file(rel, data)
+                      found[rel] = data
+              require(set(found) == FILES, "required_files")
+              require(sum(map(len, found.values())) <= TOTAL_LIMIT, "total_size")
+              return found
+
+
+          def history(root):
+              root = pathlib.Path(root)
+              require((root / ".git").is_dir() and not (root / ".git").is_symlink(), "git_root")
+              require(git(root, "rev-parse", "--show-toplevel").decode().strip() == str(root.resolve()), "git_root")
+              require(git(root, "rev-parse", "--is-shallow-repository").strip() == b"false", "full_history")
+              for forbidden in ["shallow", "info/grafts", "objects/info/alternates"]:
+                  require(not (root / ".git" / forbidden).exists(), "git_indirection")
+              require(not git(root, "for-each-ref", "refs/replace/").strip(), "git_indirection")
+              require(not git(root, "status", "--porcelain=v1", "--untracked-files=all").strip(), "dirty_tree")
+              require(all(line.startswith(b"H ") for line in git(root, "ls-files", "-v").splitlines()), "hidden_index")
+              require(not git(root, "fsck", "--full", "--strict", "--no-reflogs").strip(), "unreachable_object")
+              objects = git(root, "cat-file", "--batch-all-objects", "--batch-check=%(objectname) %(objecttype) %(objectsize)").decode().splitlines()
+              require(0 < len(objects) <= OBJECT_LIMIT, "object_budget")
+              commits = []
+              for line in objects:
+                  oid, kind, size = line.split()
+                  require(kind in {"blob", "tree", "commit", "tag"}, "unknown_object")
+                  require(int(size) <= 20 * 1024 * 1024, "object_size")
+                  if kind == "tag":
+                      scan_text(git(root, "cat-file", "tag", oid))
+                  if kind == "commit":
+                      scan_text(git(root, "cat-file", "commit", oid))
+                      commits.append(oid)
+              require(commits, "missing_history")
+              seen = set()
+              for oid in commits:
+                  records = git(root, "ls-tree", "-r", "-t", "-z", "--full-tree", oid).split(b"\0")
+                  total = 0
+                  tree_paths = set()
+                  for record in filter(None, records):
+                      info, raw_path = record.split(b"\t", 1)
+                      try:
+                          path = raw_path.decode("utf-8", errors="strict")
+                      except UnicodeDecodeError as error:
+                          raise Denied("path_encoding") from error
+                      mode, kind, blob = info.decode().split()
+                      if kind == "tree":
+                          require(mode == "040000" and path in DIRS, "history_directory")
+                          continue
+                      require(mode == "100644" and kind == "blob", "history_type_or_link")
+                      allowed(path)
+                      tree_paths.add(path)
+                      key = (path, blob)
+                      if key not in seen:
+                          check_file(path, git(root, "cat-file", "blob", blob))
+                          seen.add(key)
+                      total += int(git(root, "cat-file", "-s", blob))
+                  require(total <= TOTAL_LIMIT, "history_size")
+                  workflow_files = {name: git(root, "show", oid + ":" + name) for name in FILES if name.startswith(".github/workflows/")}
+                  policy_version = workflow_policy(workflow_files, historical=True)
+                  if policy_version == "frozen-e0":
+                      require(not any(path.startswith("site/media/") for path in tree_paths), "frozen_history_media")
+              # Reference names and annotated tag/commit metadata are also outbound data.
+              scan_text(git(root, "for-each-ref", "--format=%(refname)"))
+              refs = git(root, "for-each-ref", "--format=%(refname) %(objectname)")
+              return digest(("\n".join(sorted(objects)) + "\n").encode() + refs), git(root, "rev-parse", "HEAD").decode().strip()
+
+
+          def match_head(root, files):
+              records = git(root, "ls-tree", "-r", "-z", "--name-only", "HEAD").split(b"\0")
+              require({p.decode() for p in records if p} == set(files), "head_manifest")
+              for path, data in files.items():
+                  require(git(root, "show", "HEAD:" + path) == data, "head_bytes")
+
+
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__(convert_charrefs=True)
+                  self.ids = set()
+                  self.urls = []
+
+              def handle_starttag(self, tag, attrs):
+                  for key, value in attrs:
+                      if key == "id" and value:
+                          require(value not in self.ids, "duplicate_id")
+                          self.ids.add(value)
+                      if key in {"href", "src", "poster"} and value:
+                          self.urls.append(value)
+                      require(key != "srcset", "unsupported_link_syntax")
+
+
+          def unique_json_object(pairs):
+              result = {}
+              for key, value in pairs:
+                  require(key not in result, "json_duplicate_key")
+                  result[key] = value
+              return result
+
+
+          def media_contract(roadmap, files):
+              require(isinstance(roadmap, dict) and isinstance(roadmap.get("mediaSlots"), list), "json_schema")
+              slots = roadmap["mediaSlots"]
+              expected = [
+                  ("hero-workspace", "media/workspace-preview-light.png", "media/workspace-preview-dark.png"),
+                  ("traceable-workflow", "media/memory-workflow-light.png", "media/memory-workflow-dark.png"),
+              ]
+              require(len(slots) == len(expected), "media_slot_count")
+              keys = {"id", "title", "caption", "status", "statusLabel", "srcLight", "srcDark", "width", "height", "alt"}
+              disclaimer = roadmap.get("mediaDisclaimer")
+              require(isinstance(disclaimer, str) and all(word in disclaimer for word in ["原生界面实拍", "项目", "人物", "日期", "指标", "演示数据", "不代表", "发布日期", "性能承诺"]), "media_disclaimer")
+              for item, (slot_id, light, dark) in zip(slots, expected):
+                  require(isinstance(item, dict) and set(item) == keys, "media_slot_fields")
+                  require(all(isinstance(item[field], str) and item[field].strip() for field in keys - {"width", "height"}), "media_slot_types")
+                  require(type(item["width"]) is int and type(item["height"]) is int and (item["width"], item["height"]) == (2240, 1440), "media_slot_dimensions")
+                  require(item["id"] == slot_id and item["status"] == "verified", "media_slot_identity")
+                  for field, path in [("srcLight", light), ("srcDark", dark)]:
+                      # The UI normalizes to './'+path relative to index.html, not the
+                      # JSON's data/ directory. Reject aliases, old src, external URLs,
+                      # alternate slot/theme images and ambiguous query/fragment syntax.
+                      require(item[field] == path, "media_slot_binding")
+                      require(urljoin("https://example.invalid/Narriva/", "./" + item[field]) == "https://example.invalid/Narriva/" + path, "media_project_path")
+                      candidate_path = "site/" + path
+                      require(candidate_path in files and candidate_path in MEDIA, "media_package_missing")
+                      check_file(candidate_path, files[candidate_path])
+
+
+          def links(files):
+              parser = Links()
+              parser.feed(files["site/index.html"].decode())
+              references = [("site/index.html", url) for url in parser.urls]
+              css = files["site/styles.css"].decode()
+              references += [("site/styles.css", url.strip("\"' ")) for url in re.findall(r"url\(\s*([^)]*)\)", css)]
+              require(not re.search(r"@import\b", css), "unsupported_link_syntax")
+              js = files["site/app.js"].decode()
+              require(not re.search(r"\b(?:import\s|import\(|eval\s*\(|new\s+Function\b)", js), "unsupported_script")
+              fetches = re.findall(r"\bfetch\s*\(\s*([\"'])(.*?)\1", js)
+              require(len(re.findall(r"\bfetch\s*\(", js)) == len(fetches), "dynamic_fetch")
+              references += [("site/index.html", url) for _, url in fetches]
+              for path in ["README.md", "ROADMAP.md", "CHANGELOG.md"]:
+                  references += [(path, url) for url in re.findall(r"\]\(([^)\s]+)\)", files[path].decode())]
+              try:
+                  roadmap = json.loads(files["site/data/roadmap.json"], object_pairs_hook=unique_json_object)
+              except (ValueError, UnicodeError) as error:
+                  raise Denied("json_type") from error
+              media_contract(roadmap, files)
+              for item in roadmap["mediaSlots"]:
+                  references.extend(("site/index.html", item[key]) for key in ["srcLight", "srcDark"])
+              external = set()
+              for source, url in references:
+                  parsed = urlsplit(url)
+                  if parsed.scheme or parsed.netloc:
+                      if parsed.scheme == "data":
+                          require(source == "site/index.html" and url.startswith("data:image/svg+xml,") and len(url) < 4096, "data_url")
+                          continue
+                      require(parsed.scheme == "https" and bool(parsed.hostname) and parsed.username is None and parsed.password is None, "link_scheme")
+                      external.add(url)
+                      continue
+                  decoded = unquote(parsed.path)
+                  require(not decoded.startswith("/") and "\\" not in decoded and not any(x == ".." for x in decoded.split("/")), "link_escape")
+                  target = (pathlib.PurePosixPath(source).parent / decoded).as_posix() if decoded else source
+                  require(target in files, "broken_local_link")
+                  if parsed.fragment:
+                      require(target == "site/index.html" and unquote(parsed.fragment) in parser.ids, "broken_fragment")
+              return {"local_references": len(references) - len(external), "external_urls": sorted(external), "external_network_verified": False}
+
+
+          def manifest(files):
+              return {path: {"bytes": len(data), "sha256": digest(data)} for path, data in sorted(files.items())}
+
+
+          def verify_archive(path, files):
+              path = pathlib.Path(path)
+              info = path.lstat()
+              require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= TOTAL_LIMIT, "archive_type_or_size")
+              expected = {"./" + k.removeprefix("site/"): v for k, v in files.items() if k.startswith("site/")}
+              found = {}
+              try:
+                  raw = path.read_bytes()
+                  with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as archive:
+                      for member in archive:
+                          require(member.isfile() and not member.issym() and not member.islnk() and not member.pax_headers, "archive_member_type")
+                          require(member.name in expected and member.name not in found, "archive_manifest")
+                          require(member.size == len(expected[member.name]) and member.mode == 0o644, "archive_member_size_or_mode")
+                          data = archive.extractfile(member).read()
+                          require(data == expected[member.name], "archive_bytes")
+                          found[member.name] = data
+                      require(set(found) == set(expected), "archive_manifest")
+                  # Reject trailing data/concatenated archives, noncanonical headers and
+                  # hidden additional members by comparing to an independent canonical tar.
+                  canonical = io.BytesIO()
+                  write_archive(canonical, expected)
+                  require(raw == canonical.getvalue(), "archive_canonical")
+              except (tarfile.TarError, OSError, EOFError) as error:
+                  raise Denied("archive_parse") from error
+              return {"sha256": digest(raw), "bytes": len(raw), "files": manifest(found)}
+
+
+          def write_archive(output, expected):
+              with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+                  for name, data in sorted(expected.items()):
+                      member = tarfile.TarInfo(name)
+                      member.size = len(data)
+                      member.mode = 0o644
+                      member.uid = member.gid = member.mtime = 0
+                      member.uname = member.gname = ""
+                      archive.addfile(member, io.BytesIO(data))
+
+
+          def package(path, files):
+              path = pathlib.Path(path)
+              require(not path.exists(), "archive_exists")
+              expected = {"./" + k.removeprefix("site/"): v for k, v in files.items() if k.startswith("site/")}
+              with path.open("xb") as output:
+                  write_archive(output, expected)
+              result = verify_archive(path, files)
+              path.chmod(0o444)
+              return result
+
+
+          def main():
+              root = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
+              output = pathlib.Path(os.environ["RUNNER_TEMP"]) / "artifact.tar"
+              try:
+                  files = worktree(root)
+                  workflow_policy(files)
+                  history_digest, head = history(root)
+                  match_head(root, files)
+                  link_result = links(files)
+                  artifact = package(output, files)
+                  print(json.dumps({"ok": True, "candidate_sha": head, "history_sha256": history_digest,
+                                    "links": link_result, "artifact": artifact}, sort_keys=True))
+              except Denied as error:
+                  print(json.dumps({"ok": False, "gate": error.gate}))
+                  raise SystemExit(1)
+
+
+          if __name__ == "__main__":
+              main()
+      - name: Upload the verified Pages tar
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

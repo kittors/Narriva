@@ -1,0 +1,78 @@
+{
+  "updatedAt": "2026-11-29",
+  "stageSummary": {
+    "currentPhase": "Phase 2 收尾验证中",
+    "releaseStatus": "尚未公开发布安装包",
+    "platform": "macOS 14.0+"
+  },
+  "mediaDisclaimer": "原生界面实拍；图中项目、人物、日期和指标为演示数据，不代表发布日期或性能承诺。",
+  "mediaSlots": [
+    {
+      "id": "hero-workspace",
+      "title": "主工作台实机演示",
+      "caption": "安静的纸面写作、勾选待办删除线、原生公式排版与右侧可追溯伴随面板。",
+      "status": "verified",
+      "statusLabel": "2× 原生界面实拍",
+      "srcLight": "media/workspace-preview-light.png",
+      "srcDark": "media/workspace-preview-dark.png",
+      "width": 2240,
+      "height": 1440,
+      "alt": "Narriva macOS 主工作台原生界面实拍（示例数据）"
+    },
+    {
+      "id": "traceable-workflow",
+      "title": "可追溯记忆与项目目录",
+      "caption": "稳定清晰的侧栏导航、项目页面树与待确认和已确认项目记忆时间线。",
+      "status": "verified",
+      "statusLabel": "2× 原生界面实拍",
+      "srcLight": "media/memory-workflow-light.png",
+      "srcDark": "media/memory-workflow-dark.png",
+      "width": 2240,
+      "height": 1440,
+      "alt": "Narriva macOS 记忆库与项目目录原生界面实拍（示例数据）"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "phase-1",
+      "phase": "Phase 1",
+      "title": "写作、记忆与交付基础能力",
+      "status": "foundational",
+      "statusLabel": "已具基础 · 持续打磨",
+      "summary": "原生块级文档、项目空间、结构化表格与公式图表、可追溯记忆及 Word 导出已建立基础实现。",
+      "items": [
+        "macOS 原生桌面渲染、本地 SQLite 存储与中文全文检索",
+        "页面树与项目属性管理，融合富文本、表格数据库、公式与原生图表",
+        "基于选定范围的问答溯源、选区改写预览与版本历史回看",
+        "导出可继续编辑的 .docx Word 交付文档并提示转换差异"
+      ]
+    },
+    {
+      "id": "phase-2",
+      "phase": "Phase 2",
+      "title": "界面减法、性能稳态与微动效重构",
+      "status": "active",
+      "statusLabel": "收尾验证中",
+      "summary": "界面减法、原生微动效与双主题实拍已完成主要验证，正推进最终数据一致性复核与发布前准备。",
+      "items": [
+        "已精简常驻工具栏与重复表单，完整保留写作、数据库、公式与朗读能力",
+        "已统一远端请求确认门禁，持续加固复杂整理与本地数据事务一致性",
+        "已消除侧栏与伴随面板开关期间的正文重排抖动，优化大表滚动流畅度",
+        "已完成浅深双主题原生界面实拍复核，持续完善发布前最终验证"
+      ]
+    },
+    {
+      "id": "phase-3",
+      "phase": "Phase 3",
+      "title": "多模态深化与公开预览发布",
+      "status": "planned",
+      "statusLabel": "后续计划",
+      "summary": "持续打磨会议音视频沉淀与随行浮窗体验，完成应用签名公证后开放公开预览版本下载。",
+      "items": [
+        "深化会议录音转写时间轴、视频要点提炼与本地素材沉淀工作流",
+        "持续精简系统级随手记浮窗、划词翻译浮窗与语音朗读体验",
+        "完成应用正式签名与公证流程，发布公开预览版本与安装说明"
+      ]
+    }
+  ]
+}
