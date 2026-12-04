@@ -661,6 +661,19 @@ svg {
   color: var(--sn-label-off);
 }
 
+.hero-meta-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--sn-line-control);
+  transition: color var(--sn-dur-fast) var(--sn-ease-out), text-decoration-color var(--sn-dur-fast) var(--sn-ease-out);
+}
+
+.hero-meta-link:hover {
+  color: var(--sn-label);
+  text-decoration-color: var(--sn-label2);
+}
+
 /* =========================================================
    实拍预留舞台（三层同心画框：22px 外框 - 6px 边距 = 16px 内舞台）
    ========================================================= */
