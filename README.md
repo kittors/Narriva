@@ -6,7 +6,22 @@
 
 Narriva 是一款为 macOS 原生构建的个人项目工作台，围绕「项目即页面」组织日常记录、会议素材、结构化数据、任务推进与交付文档。数据保存在本机，私人笔记与项目资料保持明确边界，辅助能力遵循「先预览、再写入」与「回答可追溯出处」。
 
-本仓库仅用于发布 Narriva 的公开产品介绍、研发进度、变更说明与静态展示官网（`site/` 目录），不包含应用本体源码与内部构建产物。
+本仓库用于发布 Narriva 的公开产品介绍、研发进度、变更说明、静态展示官网（`site/` 目录）以及 macOS 二进制安装包（GitHub Releases），不包含应用本体源码与内部提交历史。
+
+## 下载与安装（v0.1.0 公开预览版）
+
+首个公开预览版 `v0.1.0` 已在 [GitHub Releases](https://github.com/kittors/Narriva/releases/tag/v0.1.0) 发布，支持 **macOS 14.0（Sonoma）及以上**：
+
+- **Apple Silicon（M 系列芯片）**：[narriva-0.1.0-arm64.dmg](https://github.com/kittors/Narriva/releases/download/v0.1.0/narriva-0.1.0-arm64.dmg)
+- **Intel（x86_64）**：[narriva-0.1.0-amd64.dmg](https://github.com/kittors/Narriva/releases/download/v0.1.0/narriva-0.1.0-amd64.dmg)
+- **SHA-256 校验和**：[SHA256SUMS](https://github.com/kittors/Narriva/releases/download/v0.1.0/SHA256SUMS)
+
+> [!NOTE]
+> `v0.1.0` 当前以 Ad-hoc 签名（`[UNSIGNED DRAFT]`）模式构建，尚未经过 Apple Developer ID 公证。将 `叙程.app` 拖入「应用程序」文件夹后，如系统提示无法验证开发者或应用已损坏，请在终端执行一次以下命令移除隔离属性后即可正常打开：
+>
+> ```sh
+> xattr -dr com.apple.quarantine /Applications/叙程.app
+> ```
 
 ## 核心设计理念
 
@@ -17,7 +32,7 @@ Narriva 是一款为 macOS 原生构建的个人项目工作台，围绕「项�
 
 ## 当前具备的基础能力（持续打磨中）
 
-以下能力已在桌面端落地基础实现，目前正围绕界面减法、性能稳定与真机逐帧动效进行系统重构与验证：
+以下能力已在桌面端落地并随 `v0.1.0` 公开预览版提供体验，后续将继续围绕多模态深化、性能稳定与正式签名公证持续打磨：
 
 - **块级文档与项目空间**：层次化页面树、富文本块、结构化数据库表格与交互图表、数学与化学公式排版、流程图/脑图/甘特图原生绘制与编辑。
 - **会议声音与多模态沉淀**：原生录音与转写时间轴、图片与视频素材整理、文档及各类对象的本地评论锚点。
