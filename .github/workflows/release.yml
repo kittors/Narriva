@@ -1,0 +1,492 @@
+# Narriva Dual-Repository Release Pipeline
+#
+# Builds, signs, and verifies macOS Narriva releases from the private source
+# repository (`kittors/Narriva-private`) using a dedicated read-only SSH Deploy
+# Key, and publishes release disk images, checksums, and release notes to this
+# public distribution repository (`kittors/Narriva`) with zero source history
+# exposure.
+#
+# Security guarantees:
+#   - Triggered ONLY by explicit `workflow_dispatch` or `repository_dispatch`
+#     (`trigger-release`). Never binds `pull_request` or `pull_request_target`.
+#   - Uses a read-only Deploy Key (`NARRIVA_PRIVATE_DEPLOY_KEY`) with
+#     `fetch-depth: 1` and `persist-credentials: false` into `_src/`.
+#   - Never enables `set -x`, never prints environment variables or source code,
+#     disables Go build/module caching on public runners, and unconditionally
+#     cleans `_src/` and temporary signing files on `always()`.
+#   - Commercial Apple Developer ID signing and notarization are mandatory by
+#     default. When signing secrets are not yet configured, callers must
+#     explicitly opt into `allow_unsigned_draft=true` (ad-hoc signed, labeled
+#     `[UNSIGNED DRAFT]`).
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch, tag, or commit SHA in kittors/Narriva-private to build"
+        type: string
+        required: false
+        default: "main"
+      version:
+        description: "Optional version assertion against mygo.json (e.g. 0.1.0)"
+        type: string
+        required: false
+        default: ""
+      allow_unsigned_draft:
+        description: "Allow building an [UNSIGNED DRAFT] (ad-hoc signed) release when Apple Developer ID signing secrets are not yet configured"
+        type: boolean
+        required: false
+        default: false
+      dry_run:
+        description: "Build and verify macOS packages without creating tags or GitHub Releases"
+        type: boolean
+        required: false
+        default: true
+      publish_release:
+        description: "Publish the GitHub Release immediately instead of leaving it as a Draft (ignored when dry_run=true)"
+        type: boolean
+        required: false
+        default: false
+      prerelease:
+        description: "Mark the GitHub Release as a Pre-release"
+        type: boolean
+        required: false
+        default: false
+  repository_dispatch:
+    types: [trigger-release]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: narriva-release-${{ inputs.source_ref || github.event.client_payload.source_ref || 'main' }}
+  cancel-in-progress: false
+
+env:
+  CGO_ENABLED: "0"
+  SOURCE_REPO: "kittors/Narriva-private"
+
+jobs:
+  preflight:
+    name: Preflight & policy gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      source_sha: ${{ steps.resolve.outputs.source_sha }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      signing_mode: ${{ steps.policy.outputs.signing_mode }}
+      dry_run: ${{ steps.params.outputs.dry_run }}
+      publish_release: ${{ steps.params.outputs.publish_release }}
+      prerelease: ${{ steps.params.outputs.prerelease }}
+    steps:
+      - name: Resolve dispatch parameters
+        id: params
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          IN_SOURCE_REF: ${{ inputs.source_ref }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_ALLOW_UNSIGNED: ${{ inputs.allow_unsigned_draft }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_PUBLISH: ${{ inputs.publish_release }}
+          IN_PRERELEASE: ${{ inputs.prerelease }}
+          PAYLOAD_SOURCE_REF: ${{ github.event.client_payload.source_ref }}
+          PAYLOAD_VERSION: ${{ github.event.client_payload.version }}
+          PAYLOAD_ALLOW_UNSIGNED: ${{ github.event.client_payload.allow_unsigned_draft }}
+          PAYLOAD_DRY_RUN: ${{ github.event.client_payload.dry_run }}
+          PAYLOAD_PUBLISH: ${{ github.event.client_payload.publish_release }}
+          PAYLOAD_PRERELEASE: ${{ github.event.client_payload.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "repository_dispatch" ]; then
+            source_ref="${PAYLOAD_SOURCE_REF:-main}"
+            want_version="${PAYLOAD_VERSION:-}"
+            allow_unsigned="${PAYLOAD_ALLOW_UNSIGNED:-false}"
+            dry_run="${PAYLOAD_DRY_RUN:-false}"
+            publish_release="${PAYLOAD_PUBLISH:-false}"
+            prerelease="${PAYLOAD_PRERELEASE:-false}"
+          else
+            source_ref="${IN_SOURCE_REF:-main}"
+            want_version="${IN_VERSION:-}"
+            allow_unsigned="${IN_ALLOW_UNSIGNED:-false}"
+            dry_run="${IN_DRY_RUN:-true}"
+            publish_release="${IN_PUBLISH:-false}"
+            prerelease="${IN_PRERELEASE:-false}"
+          fi
+          case "$source_ref" in
+            *[!A-Za-z0-9._/-]* | "" | -*)
+              echo "::error::Invalid source_ref format."
+              exit 1
+              ;;
+          esac
+          if [ -n "$want_version" ] && ! printf '%s\n' "$want_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$'; then
+            echo "::error::Invalid version format."
+            exit 1
+          fi
+          for pair in "allow_unsigned:${allow_unsigned}" "dry_run:${dry_run}" "publish_release:${publish_release}" "prerelease:${prerelease}"; do
+            key="${pair%%:*}"
+            val="${pair#*:}"
+            case "$val" in
+              true | false) ;;
+              *)
+                echo "::error::Invalid boolean value for ${key}: must be 'true' or 'false'."
+                exit 1
+                ;;
+            esac
+          done
+          {
+            echo "source_ref=$source_ref"
+            echo "want_version=$want_version"
+            echo "allow_unsigned=$allow_unsigned"
+            echo "dry_run=$dry_run"
+            echo "publish_release=$publish_release"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout private source repository (read-only deploy key)
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ steps.params.outputs.source_ref }}
+          ssh-key: ${{ secrets.NARRIVA_PRIVATE_DEPLOY_KEY }}
+          path: _src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve immutable source commit & verify version/changelog
+        id: resolve
+        env:
+          WANT_VERSION: ${{ steps.params.outputs.want_version }}
+        run: |
+          set -euo pipefail
+          source_sha=$(git -C _src rev-parse HEAD)
+          version=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("version",""))' _src/mygo.json)
+          if [ -z "$version" ]; then
+            echo "::error::Could not determine version from source metadata."
+            exit 1
+          fi
+          if [ -n "${WANT_VERSION:-}" ] && [ "$version" != "$WANT_VERSION" ]; then
+            echo "::error::Version mismatch: expected ${WANT_VERSION}, source declares ${version}."
+            exit 1
+          fi
+          sh _src/deploy/check-notes.sh "$version"
+          echo "Resolved release metadata: version=${version} commit=${source_sha:0:12}"
+          {
+            echo "source_sha=$source_sha"
+            echo "version=$version"
+            echo "tag=v$version"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify release & signing policy
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          ALLOW_UNSIGNED_INPUT: ${{ steps.params.outputs.allow_unsigned }}
+          ALLOW_UNSIGNED_VAR: ${{ vars.NARRIVA_ALLOW_UNSIGNED_DRAFT || '' }}
+          DRY_RUN_INPUT: ${{ steps.params.outputs.dry_run }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "$DRY_RUN_INPUT" != "true" ]; then
+            if existing_draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+              if [ "$existing_draft" != "true" ]; then
+                echo "::error::Release ${RELEASE_TAG} is already published in ${GITHUB_REPOSITORY}; bump the version for a new release."
+                exit 1
+              fi
+            fi
+          fi
+
+          missing_signing=""
+          for s in \
+            APPLE_CERTIFICATE_P12 \
+            APPLE_CERTIFICATE_PASSWORD \
+            APPLE_NOTARY_KEY_ID \
+            APPLE_NOTARY_ISSUER_ID \
+            APPLE_NOTARY_KEY; do
+            if [ -z "${!s:-}" ]; then
+              missing_signing="${missing_signing}  - ${s}\n"
+            fi
+          done
+
+          if [ -z "$missing_signing" ]; then
+            signing_mode="signed"
+            echo "Policy gate passed: formal Apple Developer ID signing and notarization mode."
+          else
+            allow_draft=false
+            if [ "$ALLOW_UNSIGNED_INPUT" = "true" ] || [ "$ALLOW_UNSIGNED_VAR" = "true" ]; then
+              allow_draft=true
+            fi
+            case "$RELEASE_TAG" in
+              *-rc*) allow_draft=true ;;
+            esac
+
+            if [ "$allow_draft" != "true" ]; then
+              echo "::error::Release blocked: required Apple Developer ID signing/notarization secrets are missing."
+              printf "Missing signing secrets:\n%b" "$missing_signing"
+              echo "Configure Apple signing secrets for a formal release, or pass allow_unsigned_draft=true for an [UNSIGNED DRAFT] build."
+              exit 1
+            fi
+
+            signing_mode="unsigned-draft"
+            echo "::warning title=Unsigned Draft Mode::Apple Developer ID signing secrets are not yet configured; proceeding in explicit [UNSIGNED DRAFT] (ad-hoc signed) mode."
+          fi
+          echo "signing_mode=${signing_mode}" >> "$GITHUB_OUTPUT"
+
+      - name: Clean up private source checkout
+        if: always()
+        run: rm -rf _src
+
+  build-macos:
+    name: Build, sign & verify (macOS arm64 + amd64)
+    needs: [preflight]
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout private source at pinned commit
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SOURCE_REPO }}
+          ref: ${{ needs.preflight.outputs.source_sha }}
+          ssh-key: ${{ secrets.NARRIVA_PRIVATE_DEPLOY_KEY }}
+          path: _src
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Go (no public cache)
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: _src/go.mod
+          cache: false
+
+      - name: Static verification gate (go vet & mygo vet)
+        run: |
+          set -euo pipefail
+          (
+            cd _src
+            go vet ./... >/dev/null
+            go tool mygo vet . >/dev/null
+          )
+          echo "stage=static-vet result=ok"
+
+      - name: Prepare Apple signing keychain & resolve Developer ID identity
+        if: ${{ needs.preflight.outputs.signing_mode == 'signed' }}
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/narriva-signing.keychain-db"
+          kc_pass=$(openssl rand -hex 24)
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          printf '%s' "$APPLE_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          chmod 0600 "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain"
+          security list-keychain -d user -s "$keychain" login.keychain-db
+          rm -f "$RUNNER_TEMP/cert.p12"
+
+          identity="${APPLE_SIGNING_IDENTITY:-}"
+          if [ -z "$identity" ]; then
+            identity=$(security find-identity -v -p codesigning "$keychain" \
+              | sed -n 's/.*"Developer ID Application: \([^"]*\)".*/Developer ID Application: \1/p' \
+              | head -n 1)
+          fi
+          if [ -z "$identity" ] || [ "$identity" = "-" ]; then
+            echo "::error::Could not determine Developer ID Application signing identity."
+            exit 1
+          fi
+          echo "NARRIVA_MACOS_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "Resolved macOS signing identity."
+
+      - name: Build & verify macOS arm64 + amd64 DMG packages
+        env:
+          NARRIVA_UNSIGNED_DRAFT: ${{ needs.preflight.outputs.signing_mode == 'unsigned-draft' && '1' || '' }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "${NARRIVA_UNSIGNED_DRAFT:-}" = "1" ]; then
+            echo "::warning::Building macOS packages in [UNSIGNED DRAFT] mode (ad-hoc signed, not Apple notarized)."
+          fi
+          sh _src/deploy/package.sh \
+            --platforms darwin/arm64,darwin/amd64 \
+            --out "$RUNNER_TEMP/narriva-out"
+
+      - name: Notarize, staple & re-checksum macOS DMGs
+        if: ${{ needs.preflight.outputs.signing_mode == 'signed' }}
+        env:
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+        run: |
+          set -euo pipefail
+          key_file="$RUNNER_TEMP/AuthKey_${APPLE_NOTARY_KEY_ID}.p8"
+          printf '%s' "$APPLE_NOTARY_KEY" | base64 --decode > "$key_file"
+          chmod 0600 "$key_file"
+          trap 'rm -f "$key_file"' EXIT
+
+          dist_dir="$RUNNER_TEMP/narriva-out/dist"
+          for dmg in "$dist_dir"/*.dmg; do
+            xcrun notarytool submit "$dmg" \
+              --key "$key_file" \
+              --key-id "$APPLE_NOTARY_KEY_ID" \
+              --issuer "$APPLE_NOTARY_ISSUER_ID" \
+              --wait
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+            spctl -a -vv -t open --context context:primary-signature "$dmg"
+          done
+          (
+            cd "$dist_dir"
+            shasum -a 256 ./*.dmg | sed 's|  \./|  |' | sort -k2 > SHA256SUMS
+          )
+
+      - name: Stage macOS artifacts & release notes for publish job
+        if: ${{ needs.preflight.outputs.dry_run != 'true' }}
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/dist-macos"
+          rm -rf "$stage"
+          mkdir -p "$stage/files"
+          cp "$RUNNER_TEMP/narriva-out/dist"/*.dmg "$stage/files/"
+          cp "$RUNNER_TEMP/narriva-out/dist/SHA256SUMS" "$stage/files/"
+          sh _src/deploy/check-notes.sh --print "$RELEASE_VERSION" > "$stage/release-notes.md"
+          test -s "$stage/release-notes.md"
+
+      - name: Upload staged macOS artifacts
+        if: ${{ needs.preflight.outputs.dry_run != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: ${{ runner.temp }}/dist-macos
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Clean up private source checkout, temp files & signing keychain
+        if: always()
+        run: |
+          rm -rf _src "$RUNNER_TEMP/narriva-out" "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP"/AuthKey_*.p8 "$RUNNER_TEMP/dist-macos"
+          if [ -n "${SIGNING_KEYCHAIN:-}" ]; then
+            security delete-keychain "$SIGNING_KEYCHAIN" || true
+          fi
+
+  publish:
+    name: Tag & publish GitHub Release
+    needs: [preflight, build-macos]
+    if: ${{ needs.preflight.outputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout public release repository
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download staged release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-macos
+          path: ${{ runner.temp }}/dist-macos
+
+      - name: Verify checksums, ensure tag & upload GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          SIGNING_MODE: ${{ needs.preflight.outputs.signing_mode }}
+          PUBLISH_RELEASE: ${{ needs.preflight.outputs.publish_release }}
+          IS_PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          files_dir="$RUNNER_TEMP/dist-macos/files"
+          notes="$RUNNER_TEMP/release-notes.md"
+          : > "$notes"
+
+          (
+            cd "$files_dir"
+            sha256sum -c SHA256SUMS
+          )
+
+          if [ "$SIGNING_MODE" = "unsigned-draft" ]; then
+            printf '> [!WARNING]\n> 本版本以 `[UNSIGNED DRAFT]`（Ad-hoc 签名）模式构建，尚未经过 Apple Developer ID 公证。请参考下方安装说明在首次打开前移除隔离属性。\n\n' >> "$notes"
+          fi
+          cat "$RUNNER_TEMP/dist-macos/release-notes.md" >> "$notes"
+          test -s "$notes"
+
+          # Tag points to public repo main HEAD (zero source code history).
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${RELEASE_TAG}" -m "Narriva ${RELEASE_VERSION}"
+            git push origin "refs/tags/${RELEASE_TAG}"
+          fi
+
+          want_title="Narriva ${RELEASE_VERSION}"
+          want_unsigned=0
+          if [ "$SIGNING_MODE" = "unsigned-draft" ]; then
+            want_title="[UNSIGNED DRAFT] Narriva ${RELEASE_VERSION}"
+            want_unsigned=1
+          fi
+
+          if existing_draft=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$existing_draft" != "true" ]; then
+              echo "::error::${RELEASE_TAG} is already published: bump the version for another release."
+              exit 1
+            fi
+            existing_title=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json name --jq .name 2>/dev/null || true)
+            existing_unsigned=0
+            case "$existing_title" in
+              *"[UNSIGNED DRAFT]"*) existing_unsigned=1 ;;
+            esac
+            if [ "$existing_unsigned" -ne "$want_unsigned" ]; then
+              echo "::error::Refusing to mix formal signed and [UNSIGNED DRAFT] artifacts in existing draft ${RELEASE_TAG}."
+              exit 1
+            fi
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$want_title" --notes-file "$notes"
+          else
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --verify-tag \
+              --title "$want_title" \
+              --notes-file "$notes"
+          fi
+
+          shopt -s nullglob
+          assets=("$files_dir"/*.dmg "$files_dir/SHA256SUMS")
+          if [ "${#assets[@]}" -lt 2 ]; then
+            echo "::error::Missing staged DMG assets or SHA256SUMS."
+            exit 1
+          fi
+
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+
+          if [ "$PUBLISH_RELEASE" = "true" ]; then
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+            else
+              gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false
+            fi
+            echo "Published GitHub Release ${RELEASE_TAG} in ${GITHUB_REPOSITORY}."
+          else
+            echo "Draft GitHub Release ${RELEASE_TAG} ready in ${GITHUB_REPOSITORY}."
+          fi
+
+      - name: Clean up temporary staging files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/dist-macos" "$RUNNER_TEMP/release-notes.md"

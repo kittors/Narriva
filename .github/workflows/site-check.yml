@@ -47,6 +47,7 @@ jobs:
               "README.md", "ROADMAP.md", "CHANGELOG.md", "site/index.html",
               "site/styles.css", "site/app.js", "site/data/roadmap.json",
               ".github/workflows/site-check.yml", ".github/workflows/deploy-pages.yml",
+              ".github/workflows/release.yml",
           }
           MEDIA = {
               "site/media/workspace-preview-light.png": {"sha256": "3d08fc526b1d58f68d27555272f14490a2355becdd890b77e0f3fc09c96ff965", "bytes": 490834, "type": "image/png"},
@@ -62,6 +63,10 @@ jobs:
               },
               "frozen-e1": {
                   ".github/workflows/site-check.yml": "1bd5c4100e0d6d8d70e839e6d1bf6ee2efb67cdbd58660f5db7bf5fb301e2de4",
+                  ".github/workflows/deploy-pages.yml": "bcb8dd9c974e106d9301599a09d09784b77ce0a4a71263050770e717dedb0742",
+              },
+              "frozen-e2": {
+                  ".github/workflows/site-check.yml": "d7c3993a51703300df986c58dc1d001375d840430ac75060108dd3f64bc009a2",
                   ".github/workflows/deploy-pages.yml": "bcb8dd9c974e106d9301599a09d09784b77ce0a4a71263050770e717dedb0742",
               },
           }
@@ -152,18 +157,29 @@ jobs:
           """.replace("PAGE_URL_EXPRESSION", "$" + "{{ steps.deployment.outputs.page_url }}")
 
 
+          def release_workflow_policy(data):
+              text = data.decode("utf-8", errors="strict")
+              require(not re.search(r"(?m)^\s*pull_request(?:_target)?\s*:", text), "workflow_release_trigger")
+              require(re.search(r"(?m)^\s*workflow_dispatch\s*:", text), "workflow_release_trigger")
+              require(re.search(r"(?m)^\s*repository_dispatch\s*:", text), "workflow_release_trigger")
+              require("persist-credentials: false" in text and "fetch-depth: 1" in text and "rm -rf _src" in text, "workflow_release_hygiene")
+
+
           def workflow_policy(files, historical=False):
               # Only explicitly audited historical workflow pairs are accepted; never trust arbitrary old workflows.
               # HEAD must always carry this current policy, and frozen-e0 trees cannot carry media.
+              wf = {name: data for name, data in files.items() if name.startswith(".github/workflows/")}
               if historical:
                   for version, pair in FROZEN_WORKFLOWS.items():
-                      if all(digest(files[name]) == sha for name, sha in pair.items()):
+                      if set(wf) == set(pair) and all(digest(wf[name]) == sha for name, sha in pair.items()):
                           return version
               source = pathlib.Path(__file__).read_text().rstrip()
               body = "\n".join("          " + line if line else "" for line in source.splitlines())
               expected = (SITE_HEADER + body + SITE_FOOTER).encode()
-              require(files[".github/workflows/site-check.yml"] == expected, "workflow_check_policy")
-              require(files[".github/workflows/deploy-pages.yml"] == DEPLOY_TEXT.encode(), "workflow_deploy_policy")
+              require(set(wf) == {".github/workflows/site-check.yml", ".github/workflows/deploy-pages.yml", ".github/workflows/release.yml"}, "workflow_set")
+              require(wf[".github/workflows/site-check.yml"] == expected, "workflow_check_policy")
+              require(wf[".github/workflows/deploy-pages.yml"] == DEPLOY_TEXT.encode(), "workflow_deploy_policy")
+              release_workflow_policy(wf[".github/workflows/release.yml"])
               return "current"
 
 
@@ -337,7 +353,7 @@ jobs:
                           seen.add(key)
                       total += int(git(root, "cat-file", "-s", blob))
                   require(total <= TOTAL_LIMIT, "history_size")
-                  workflow_files = {name: git(root, "show", oid + ":" + name) for name in FILES if name.startswith(".github/workflows/")}
+                  workflow_files = {name: git(root, "show", oid + ":" + name) for name in sorted(tree_paths) if name.startswith(".github/workflows/")}
                   policy_version = workflow_policy(workflow_files, historical=True)
                   if policy_version == "frozen-e0":
                       require(not any(path.startswith("site/media/") for path in tree_paths), "frozen_history_media")
